@@ -44,6 +44,7 @@ jobs:
         env:
           APP_ID_VAR: ${{ vars.APP_ID }}
           KONTAKT_EMAIL: ${{ vars.KONTAKT_EMAIL }}
+          ANBIETER_NAME: ${{ vars.ANBIETER_NAME }}
         run: node "$DIR/scripts/ci-werte.mjs" "$DIR"
 
       - name: App vorbereiten

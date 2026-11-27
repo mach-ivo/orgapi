@@ -7,7 +7,7 @@ name: Orgapi Play-Store-Datei bauen (AAB)
 # Releases abgelegt («orgapi-schluessel-geheim»). Bei jedem weiteren Start wird derselbe Schlüssel benutzt.
 # Die fertige Datei erscheint ebenfalls als Entwurf unter Releases («Orgapi Play-Store-Datei …»).
 #
-# Voraussetzung: Variable KONTAKT_EMAIL (Settings → Secrets and variables → Actions → Variables).
+# Voraussetzung: Variablen KONTAKT_EMAIL und ANBIETER_NAME (Settings → Secrets and variables → Actions → Variables).
 # Funktioniert wie android.yml direkt mit dem Projektinhalt oder mit orgapi-android-projekt.zip im Hauptordner.
 on:
   workflow_dispatch:
@@ -67,6 +67,7 @@ jobs:
         env:
           APP_ID_VAR: ${{ vars.APP_ID }}
           KONTAKT_EMAIL: ${{ vars.KONTAKT_EMAIL }}
+          ANBIETER_NAME: ${{ vars.ANBIETER_NAME }}
         run: node "$DIR/scripts/ci-werte.mjs" "$DIR" --mail-pflicht
 
       - name: App vorbereiten

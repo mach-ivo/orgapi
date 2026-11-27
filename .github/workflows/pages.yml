@@ -6,7 +6,7 @@ name: Orgapi online stellen (GitHub Pages)
 # Funktioniert auf zwei Arten:
 #  1) Das Repository enthält direkt den Ordner web/                         → wird direkt veröffentlicht.
 #  2) Im Hauptordner liegt nur orgapi-android-projekt.zip (Handy-Weg)        → wird zuerst entpackt.
-# Die Kontakt-E-Mail kommt aus der Variable KONTAKT_EMAIL (Settings → Secrets and variables → Actions → Variables).
+# Kontakt-E-Mail und Name kommen aus den Variablen KONTAKT_EMAIL und ANBIETER_NAME (Settings → Secrets and variables → Actions → Variables).
 on:
   push:
     branches: [main]
@@ -53,6 +53,7 @@ jobs:
       - name: Kontakt-E-Mail eintragen
         env:
           KONTAKT_EMAIL: ${{ vars.KONTAKT_EMAIL }}
+          ANBIETER_NAME: ${{ vars.ANBIETER_NAME }}
         run: node "$DIR/scripts/ci-werte.mjs" "$DIR"
 
       - uses: actions/configure-pages@v5
