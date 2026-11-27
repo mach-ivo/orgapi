@@ -1,0 +1,72 @@
+name: Orgapi Android-App bauen
+
+# Von Hand starten: Actions → «Orgapi Android-App bauen» → Run workflow.
+# Funktioniert auf zwei Arten:
+#  1) Das Repository enthält direkt den Projektinhalt (prepare.mjs im Hauptordner)  → es wird direkt gebaut.
+#  2) Im Hauptordner liegt nur orgapi-android-projekt.zip                            → es wird zuerst entpackt.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Projektordner bestimmen
+        run: |
+          if [ -f prepare.mjs ]; then
+            echo "DIR=." >> "$GITHUB_ENV"
+          elif [ -f orgapi-android-projekt.zip ]; then
+            unzip -q orgapi-android-projekt.zip
+            echo "DIR=orgapi-android" >> "$GITHUB_ENV"
+          else
+            echo "::error::Weder prepare.mjs noch orgapi-android-projekt.zip gefunden."; exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Schnellprüfung
+        run: |
+          if [ -f "$DIR/scripts/pruefen.mjs" ]; then node "$DIR/scripts/pruefen.mjs"; fi
+
+      - name: Werte aus dem Repository ableiten
+        env:
+          APP_ID_VAR: ${{ vars.APP_ID }}
+          KONTAKT_EMAIL: ${{ vars.KONTAKT_EMAIL }}
+        run: node "$DIR/scripts/ci-werte.mjs" "$DIR"
+
+      - name: App vorbereiten
+        working-directory: ${{ env.DIR }}
+        run: node prepare.mjs --id "$APP_ID" --url "$APP_URL"
+
+      - name: Immer gleiche Test-Signatur verwenden
+        run: |
+          mkdir -p ~/.android
+          cp "$DIR/debug.keystore" ~/.android/debug.keystore
+
+      - name: App bauen
+        working-directory: ${{ env.DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Zum Herunterladen bereitstellen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$DIR/android/app/build/outputs/apk/debug/app-debug.apk" orgapi-test.apk
+          gh release create "test-${{ github.run_number }}" orgapi-test.apk \
+            --repo "${{ github.repository }}" \
+            --title "Orgapi Test-App ${{ github.run_number }}" \
+            --notes "Test-Version zum Installieren auf dem Handy (Debug-Signatur)."

@@ -1,0 +1,133 @@
+name: Orgapi Play-Store-Datei bauen (AAB)
+
+# Baut die signierte App-Datei (.aab) für den Play Store.
+# Von Hand starten: Actions → «Orgapi Play-Store-Datei bauen (AAB)» → Run workflow.
+#
+# Beim ersten Start wird ein Upload-Schlüssel erzeugt und als ENTWURF (nur für dich sichtbar) unter
+# Releases abgelegt («orgapi-schluessel-geheim»). Bei jedem weiteren Start wird derselbe Schlüssel benutzt.
+# Die fertige Datei erscheint ebenfalls als Entwurf unter Releases («Orgapi Play-Store-Datei …»).
+#
+# Voraussetzung: Variable KONTAKT_EMAIL (Settings → Secrets and variables → Actions → Variables).
+# Funktioniert wie android.yml direkt mit dem Projektinhalt oder mit orgapi-android-projekt.zip im Hauptordner.
+on:
+  workflow_dispatch:
+    inputs:
+      versionCode:
+        description: "Versionsnummer (ganze Zahl). Bei jedem neuen Hochladen in die Play Console um 1 erhöhen."
+        required: true
+        default: "1"
+      versionName:
+        description: "Versionsname, z. B. 1.0.0"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    env:
+      VERSION_CODE: ${{ inputs.versionCode }}
+      VERSION_NAME: ${{ inputs.versionName }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Eingaben prüfen
+        run: |
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "::error::versionCode muss eine ganze Zahl ab 1 sein."; exit 1; }
+          [[ "$VERSION_NAME" =~ ^[0-9A-Za-z._-]{1,30}$ ]] || { echo "::error::versionName darf nur Buchstaben, Ziffern, Punkt, Strich enthalten."; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - name: Projektordner bestimmen
+        run: |
+          if [ -f prepare.mjs ]; then
+            echo "DIR=." >> "$GITHUB_ENV"
+          elif [ -f orgapi-android-projekt.zip ]; then
+            unzip -q orgapi-android-projekt.zip
+            echo "DIR=orgapi-android" >> "$GITHUB_ENV"
+          else
+            echo "::error::Weder prepare.mjs noch orgapi-android-projekt.zip gefunden."; exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Schnellprüfung
+        run: |
+          if [ -f "$DIR/scripts/pruefen.mjs" ]; then node "$DIR/scripts/pruefen.mjs"; fi
+
+      - name: Werte aus dem Repository ableiten
+        env:
+          APP_ID_VAR: ${{ vars.APP_ID }}
+          KONTAKT_EMAIL: ${{ vars.KONTAKT_EMAIL }}
+        run: node "$DIR/scripts/ci-werte.mjs" "$DIR" --mail-pflicht
+
+      - name: App vorbereiten
+        working-directory: ${{ env.DIR }}
+        run: node prepare.mjs --id "$APP_ID" --url "$APP_URL"
+
+      - name: Versionsnummer eintragen
+        working-directory: ${{ env.DIR }}/android/app
+        run: |
+          grep -qE 'versionCode [0-9]+' build.gradle || { echo "::error::versionCode in build.gradle nicht gefunden."; exit 1; }
+          grep -qE 'versionName "[^"]*"' build.gradle || { echo "::error::versionName in build.gradle nicht gefunden."; exit 1; }
+          sed -i -E "s/versionCode [0-9]+/versionCode $VERSION_CODE/; s/versionName \"[^\"]*\"/versionName \"$VERSION_NAME\"/" build.gradle
+          grep -E 'versionCode|versionName' build.gradle
+
+      - name: Upload-Schlüssel holen oder erzeugen
+        run: |
+          set -euo pipefail
+          KEYDIR="$RUNNER_TEMP/key"; mkdir -p "$KEYDIR"; cd "$KEYDIR"
+          REL=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft == true and .name == "orgapi-schluessel-geheim")][0].id // empty')
+          if [ -n "$REL" ]; then
+            echo "Vorhandenen Schlüssel aus dem Entwurf holen."
+            for NAME in orgapi-upload.jks schluessel.txt; do
+              AID=$(gh api "repos/$GITHUB_REPOSITORY/releases/$REL/assets" --jq ".[] | select(.name == \"$NAME\") | .id")
+              [ -n "$AID" ] || { echo "::error::Im Entwurf «orgapi-schluessel-geheim» fehlt die Datei $NAME."; exit 1; }
+              gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$AID" > "$NAME"
+            done
+            PW=$(sed -n 's/^Passwort: //p' schluessel.txt)
+          else
+            echo "Noch kein Schlüssel vorhanden: neuen Upload-Schlüssel erzeugen."
+            PW=$(openssl rand -hex 16)
+            echo "::add-mask::$PW"
+            keytool -genkeypair -keystore orgapi-upload.jks -storetype PKCS12 -alias orgapi \
+              -keyalg RSA -keysize 2048 -validity 10000 -storepass "$PW" \
+              -dname "CN=Orgapi, O=Orgapi, C=CH"
+            printf 'Orgapi Upload-Schlüssel\nDatei: orgapi-upload.jks\nAlias: orgapi\nPasswort: %s\n' "$PW" > schluessel.txt
+            gh release create "schluessel-$GITHUB_RUN_ID" orgapi-upload.jks schluessel.txt \
+              --repo "$GITHUB_REPOSITORY" --draft --title "orgapi-schluessel-geheim" \
+              --notes "Geheim halten und NICHT löschen. Beide Dateien zusätzlich an einem sicheren Ort sichern (z. B. Passwortmanager oder privater Cloud-Speicher). Nie veröffentlichen."
+          fi
+          [ -n "$PW" ] || { echo "::error::Passwort nicht gefunden."; exit 1; }
+          echo "::add-mask::$PW"
+          echo "KS_PW=$PW" >> "$GITHUB_ENV"
+          echo "KS_FILE=$KEYDIR/orgapi-upload.jks" >> "$GITHUB_ENV"
+
+      - name: App-Bundle bauen
+        working-directory: ${{ env.DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew bundleRelease
+
+      - name: Bundle signieren
+        run: |
+          set -euo pipefail
+          cp "$DIR/android/app/build/outputs/bundle/release/app-release.aab" orgapi-release.aab
+          jarsigner -keystore "$KS_FILE" -storepass:env KS_PW -sigalg SHA256withRSA -digestalg SHA-256 orgapi-release.aab orgapi
+          jarsigner -verify orgapi-release.aab | head -3
+          keytool -list -keystore "$KS_FILE" -storepass:env KS_PW -alias orgapi | tail -2
+
+      - name: Zum Herunterladen bereitstellen (Entwurf, nur für dich sichtbar)
+        run: |
+          gh release create "store-${{ github.run_number }}" orgapi-release.aab \
+            --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Orgapi Play-Store-Datei ${{ github.run_number }} (Version $VERSION_NAME, Code $VERSION_CODE)" \
+            --notes "Signierte App-Datei für die Play Console. Nur für dich sichtbar, solange der Entwurf nicht veröffentlicht wird."

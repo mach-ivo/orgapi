@@ -1,0 +1,63 @@
+name: Orgapi online stellen (GitHub Pages)
+
+# Veröffentlicht die Web-App und die Datenschutzseite unter
+#   https://<benutzername>.github.io/<repository>/orgapi.html
+# Einmalig nötig: Settings → Pages → Source: «GitHub Actions».
+# Funktioniert auf zwei Arten:
+#  1) Das Repository enthält direkt den Ordner web/                         → wird direkt veröffentlicht.
+#  2) Im Hauptordner liegt nur orgapi-android-projekt.zip (Handy-Weg)        → wird zuerst entpackt.
+# Die Kontakt-E-Mail kommt aus der Variable KONTAKT_EMAIL (Settings → Secrets and variables → Actions → Variables).
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', 'orgapi-android-projekt.zip', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  veroeffentlichen:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Projektordner bestimmen
+        run: |
+          if [ -d web ]; then
+            echo "DIR=." >> "$GITHUB_ENV"
+          elif [ -f orgapi-android-projekt.zip ]; then
+            unzip -q orgapi-android-projekt.zip
+            echo "DIR=orgapi-android" >> "$GITHUB_ENV"
+          else
+            echo "::error::Weder web/ noch orgapi-android-projekt.zip gefunden."; exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Schnellprüfung
+        run: |
+          if [ -f "$DIR/scripts/pruefen.mjs" ]; then node "$DIR/scripts/pruefen.mjs"; fi
+
+      - name: Kontakt-E-Mail eintragen
+        env:
+          KONTAKT_EMAIL: ${{ vars.KONTAKT_EMAIL }}
+        run: node "$DIR/scripts/ci-werte.mjs" "$DIR"
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ env.DIR }}/web
+      - id: deployment
+        uses: actions/deploy-pages@v4
