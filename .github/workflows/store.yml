@@ -74,6 +74,16 @@ jobs:
         working-directory: ${{ env.DIR }}
         run: node prepare.mjs --id "$APP_ID" --url "$APP_URL"
 
+      - name: Ziel-Android-Version prüfen (Play Store verlangt API 36 oder höher)
+        working-directory: ${{ env.DIR }}/android
+        run: |
+          T=$(sed -n -E 's/.*targetSdkVersion *= *([0-9]+).*/\1/p' variables.gradle | head -1)
+          echo "targetSdkVersion = ${T:-nicht gefunden}"
+          if [ -z "$T" ] || [ "$T" -lt 36 ]; then
+            echo "::error::Die App zielt auf Android-API ${T:-?}. Google Play verlangt für neue Apps API 36 oder höher. Bitte melden, dann wird Capacitor angepasst."
+            exit 1
+          fi
+
       - name: Versionsnummer eintragen
         working-directory: ${{ env.DIR }}/android/app
         run: |
